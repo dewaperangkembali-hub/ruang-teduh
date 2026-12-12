@@ -8,10 +8,16 @@ on:
 permissions:
   contents: write
 
+env:
+  BUILDOZER_WARN_ON_ROOT: "0"
+
 jobs:
   build:
     runs-on: ubuntu-22.04
-    timeout-minutes: 120
+    timeout-minutes: 150
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
 
@@ -30,11 +36,9 @@ jobs:
           sudo apt-get install -y git zip unzip autoconf libtool pkg-config zlib1g-dev libncurses5-dev libncursesw5-dev libtinfo5 cmake libffi-dev libssl-dev automake
           pip install buildozer==1.6.0 cython==0.29.34 setuptools
 
-      - name: Build pertama (boleh gagal di build-tools rc)
+      - name: Build pertama (boleh gagal)
         run: buildozer -v android debug
         continue-on-error: true
-        env:
-          BUILDOZER_WARN_ON_ROOT: "0"
 
       - name: Pasang build-tools stabil
         run: |
@@ -42,10 +46,34 @@ jobs:
           yes | $SDK/tools/bin/sdkmanager --sdk_root=$SDK "platform-tools" "build-tools;33.0.2" "platforms;android-33"
           sed -i 's/^# *android.skip_update = .*/android.skip_update = True/' buildozer.spec
 
-      - name: Build APK
+      - name: Build kedua (boleh gagal, untuk mengunduh sumber Pygame)
         run: buildozer -v android debug
-        env:
-          BUILDOZER_WARN_ON_ROOT: "0"
+        continue-on-error: true
+
+      - name: Perbaiki header Pygame untuk Python 3.11
+        run: |
+          D=$(ls -d $HOME/.buildozer/android/platform/build-*/build/other_builds/pygame 2>/dev/null || true)
+          echo "Mencari file C Pygame di: $D"
+          FILES=""
+          if [ -n "$D" ]; then FILES=$(grep -rl '#include "longintrepr.h"' $D --include=*.c 2>/dev/null || true); fi
+          echo "Ditemukan:"; echo "$FILES"
+          if [ -n "$FILES" ]; then
+            echo "$FILES" | xargs sed -i 's|#include "longintrepr.h"|#include "cpython/longintrepr.h"|'
+            echo "Selesai diperbaiki."
+          else
+            echo "Tidak ada yang perlu diperbaiki."
+          fi
+
+      - name: Build APK
+        run: |
+          set -o pipefail
+          buildozer -v android debug 2>&1 | tee build.log
+
+      - name: Ringkasan error (hanya jika gagal)
+        if: failure()
+        run: |
+          echo "=== 25 baris error terakhir ==="
+          grep -n -i -E "fatal error|error:|No such file" build.log | grep -v "luuid" | tail -25 | cut -c1-220
 
       - name: Simpan APK
         uses: actions/upload-artifact@v4
